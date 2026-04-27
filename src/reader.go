@@ -7,7 +7,6 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -122,7 +121,7 @@ func (r *Reader) readChannel(inputChan chan string) bool {
 }
 
 // ReadSource reads data from the default command or from standard input
-func (r *Reader) ReadSource(inputChan chan string, roots []string, opts walkerOpts, ignores []string, initCmd string, initEnv []string, readyChan chan bool) {
+func (r *Reader) ReadSource(inputChan chan string, roots []string, opts walkerOpts, ignores []string, depth int, initCmd string, initEnv []string, readyChan chan bool) {
 	r.startEventPoller()
 	var success bool
 	signalReady := func() {
@@ -139,7 +138,7 @@ func (r *Reader) ReadSource(inputChan chan string, roots []string, opts walkerOp
 		cmd := os.Getenv("FZF_DEFAULT_COMMAND")
 		if len(cmd) == 0 {
 			signalReady()
-			success = r.readFiles(roots, opts, ignores)
+			success = r.readFiles(roots, opts, ignores, depth)
 		} else {
 			success = r.readFromCommand(cmd, initEnv, signalReady)
 		}
@@ -267,14 +266,7 @@ func trimPath(path string) string {
 	return byteString(bytes)
 }
 
-func (r *Reader) readFiles(roots []string, opts walkerOpts, ignores []string) bool {
-	conf := fastwalk.Config{
-		Follow: opts.follow,
-		// Use forward slashes when running a Windows binary under WSL or MSYS
-		ToSlash: fastwalk.DefaultToSlash(),
-		Sort:    fastwalk.SortFilesFirst,
-	}
-
+func (r *Reader) readFiles(roots []string, opts walkerOpts, ignores []string, depth int) bool {
 	// When following symlinks, precompute the absolute real paths of walker
 	// roots so we can skip symlinks that point to an ancestor. fastwalk's
 	// built-in loop detection (shouldTraverse) catches loops on the second
@@ -315,69 +307,131 @@ func (r *Reader) readFiles(roots []string, opts walkerOpts, ignores []string) bo
 			ignoresBase = append(ignoresBase, ignore)
 		}
 	}
-	fn := func(path string, de os.DirEntry, err error) error {
-		if err != nil {
-			return nil
-		}
-		path = trimPath(path)
-		if path != "." {
-			isDirSymlink := isSymlinkToDir(path, de)
-			if isDirSymlink && !opts.follow {
-				return filepath.SkipDir
+
+	// Use a simple approach to control traversal depth
+	// For each root, traverse it and its children up to the specified depth
+	noerr := true
+	for _, root := range roots {
+		// Start with the root itself
+		if err := fastwalk.Walk(&fastwalk.Config{
+			Follow:  opts.follow,
+			ToSlash: fastwalk.DefaultToSlash(),
+			Sort:    fastwalk.SortFilesFirst,
+		}, root, func(path string, de os.DirEntry, err error) error {
+			if err != nil {
+				return nil
 			}
-			// Skip symlinks whose target is an ancestor of (or equal to)
-			// any walker root. Following such symlinks would traverse a
-			// superset of the tree we're already walking.
-			if isDirSymlink && len(absRoots) > 0 {
-				if target, err := filepath.EvalSymlinks(path); err == nil {
-					if abs, err := filepath.Abs(target); err == nil {
-						abs = filepath.Clean(abs)
-						if abs == string(os.PathSeparator) {
+			path = trimPath(path)
+			if path != "." {
+				isDirSymlink := isSymlinkToDir(path, de)
+				isDir := de.IsDir() || isDirSymlink
+
+				// Check if it's a symlink to directory
+				if isDirSymlink && !opts.follow {
+					return filepath.SkipDir
+				}
+
+				// Skip symlinks whose target is an ancestor of (or equal to)
+				// any walker root
+				if isDirSymlink && len(absRoots) > 0 {
+					if target, err := filepath.EvalSymlinks(path); err == nil {
+						if abs, err := filepath.Abs(target); err == nil {
+							abs = filepath.Clean(abs)
+							if abs == string(os.PathSeparator) {
+								return filepath.SkipDir
+							}
+							for _, absRoot := range absRoots {
+								if absRoot == abs || strings.HasPrefix(absRoot, abs+string(os.PathSeparator)) {
+									return filepath.SkipDir
+								}
+							}
+						}
+					}
+				}
+
+				// Check depth limit
+				if depth > 0 {
+					// Calculate depth relative to the root
+					// For example, if root is ".", then:
+					// - file1.txt: depth 0
+					// - dir1/file2.txt: depth 1
+					// - dir1/dir2/file3.txt: depth 2
+
+					// Calculate the depth of the current path
+					// Depth is calculated based on the number of path separators
+					// relative to the root
+					var currentDepth int
+
+					// Get the relative path from root
+					var relPath string
+					if root == "." {
+						relPath = path
+					} else {
+						relPath = strings.TrimPrefix(path, root)
+						if len(relPath) > 0 && relPath[0] == os.PathSeparator {
+							relPath = relPath[1:]
+						}
+					}
+
+					// Count the depth based on the number of path separators
+					if relPath == "." {
+						currentDepth = 0
+					} else {
+						currentDepth = strings.Count(relPath, sep) + 1
+					}
+
+					// Check if depth exceeds limit
+					if currentDepth > depth {
+						if isDir {
+							return filepath.SkipDir
+						} else {
+							return nil
+						}
+					}
+				}
+
+				// Check if directory should be ignored
+				if isDir {
+					base := filepath.Base(path)
+					if !opts.hidden && base[0] == '.' && base != ".." {
+						return filepath.SkipDir
+					}
+					for _, ignore := range ignoresBase {
+						if match, _ := filepath.Match(ignore, base); match {
 							return filepath.SkipDir
 						}
-						for _, absRoot := range absRoots {
-							if absRoot == abs || strings.HasPrefix(absRoot, abs+string(os.PathSeparator)) {
+					}
+					for _, ignore := range ignoresFull {
+						if match, _ := filepath.Match(ignore, path); match {
+							return filepath.SkipDir
+						}
+					}
+					for _, ignore := range ignoresSuffix {
+						if len(path) >= len(ignore) {
+							suffixPath := path[len(path)-len(ignore):]
+							if match, _ := filepath.Match(ignore[1:], suffixPath[1:]); match {
 								return filepath.SkipDir
 							}
 						}
 					}
 				}
-			}
-			isDir := de.IsDir() || isDirSymlink
-			if isDir {
-				base := filepath.Base(path)
-				if !opts.hidden && base[0] == '.' && base != ".." {
-					return filepath.SkipDir
-				}
-				if slices.Contains(ignoresBase, base) {
-					return filepath.SkipDir
-				}
-				if slices.Contains(ignoresFull, path) {
-					return filepath.SkipDir
-				}
-				for _, ignore := range ignoresSuffix {
-					if strings.HasSuffix(path, ignore) {
-						return filepath.SkipDir
-					}
-				}
-				if path != sep {
+
+				if isDir && path != sep {
 					path += sep
 				}
+				if ((opts.file && !isDir) || (opts.dir && isDir)) && r.pusher(stringBytes(path)) {
+					atomic.StoreInt32(&r.event, int32(EvtReadNew))
+				}
 			}
-			if ((opts.file && !isDir) || (opts.dir && isDir)) && r.pusher(stringBytes(path)) {
-				atomic.StoreInt32(&r.event, int32(EvtReadNew))
+			r.mutex.Lock()
+			defer r.mutex.Unlock()
+			if r.killed {
+				return context.Canceled
 			}
+			return nil
+		}); err != nil {
+			noerr = false
 		}
-		r.mutex.Lock()
-		defer r.mutex.Unlock()
-		if r.killed {
-			return context.Canceled
-		}
-		return nil
-	}
-	noerr := true
-	for _, root := range roots {
-		noerr = noerr && (fastwalk.Walk(&conf, root, fn) == nil)
 	}
 	return noerr
 }
