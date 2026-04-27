@@ -223,6 +223,7 @@ Usage: fzf [options]
     --walker-root=DIR [...]  List of directories to walk (default: .)
     --walker-skip=DIRS       Comma-separated list of directory names to skip
                              (default: .git,node_modules)
+    --walker-depth=N         Maximum directory depth to traverse (default: 0, no limit)
 
   HISTORY
     --history=FILE           File to store fzf search history (*not* shell command history)
@@ -681,6 +682,7 @@ type Options struct {
 	WalkerOpts        walkerOpts
 	WalkerRoot        []string
 	WalkerSkip        []string
+	WalkerDepth       int
 	Version           bool
 	Help              bool
 	Threads           int
@@ -801,6 +803,7 @@ func defaultOptions() *Options {
 		WalkerOpts:   walkerOpts{file: true, hidden: true, follow: true},
 		WalkerRoot:   []string{"."},
 		WalkerSkip:   []string{".git", "node_modules"},
+		WalkerDepth:  0,
 		TtyDefault:   tui.DefaultTtyDevice,
 		Help:         false,
 		Version:      false}
@@ -3401,6 +3404,13 @@ func parseOptions(index *int, opts *Options, allArgs []string) error {
 				return err
 			}
 			opts.WalkerSkip = filterNonEmpty(strings.Split(str, ","))
+		case "--walker-depth":
+			if opts.WalkerDepth, err = nextInt("maximum directory depth required"); err != nil {
+				return err
+			}
+			if opts.WalkerDepth < 0 {
+				return errors.New("--walker-depth must be a non-negative integer")
+			}
 		case "--threads":
 			if opts.Threads, err = nextInt("number of threads required"); err != nil {
 				return err
