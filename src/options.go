@@ -602,7 +602,6 @@ type Options struct {
 	FreezeRight       int
 	WithNth           func(Delimiter) func([]Token, int32) string
 	WithNthExpr       string
-	WithNthRanges     []Range
 	AcceptNth         func(Delimiter) func([]Token, int32) string
 	AcceptNthMode     AcceptNthMode
 	AcceptNthExpr     string
@@ -2809,9 +2808,6 @@ func parseOptions(index *int, opts *Options, allArgs []string) error {
 				return err
 			}
 			opts.WithNthExpr = str
-			if match, _ := regexp.MatchString("^[0-9,-.]+$", str); match {
-				opts.WithNthRanges, _ = splitNth(str)
-			}
 		case "--accept-nth":
 			str, err := nextString("nth expression required")
 			if err != nil {
