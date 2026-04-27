@@ -40,14 +40,20 @@ func (r revision) compatible(other revision) bool {
 
 func buildItemTransformer(opts *Options) func(*Item) string {
 	if opts.AcceptNth != nil {
-		fn := opts.AcceptNth(opts.Delimiter)
-		if opts.AcceptNthMode == AcceptNthVisible && opts.WithNthRanges != nil {
+		acceptNthFn := opts.AcceptNth(opts.Delimiter)
+		if opts.AcceptNthMode == AcceptNthVisible && opts.WithNth != nil {
+			withNthFn := opts.WithNth(opts.Delimiter)
 			return func(item *Item) string {
-				return item.acceptNthVisible(opts.Ansi, opts.Delimiter, fn, opts.WithNthRanges)
+				origStr := item.AsString(opts.Ansi)
+				tokens := Tokenize(origStr, opts.Delimiter)
+				visibleStr := withNthFn(tokens, item.Index())
+				visibleTokens := Tokenize(visibleStr, opts.Delimiter)
+				transformed := acceptNthFn(visibleTokens, item.Index())
+				return StripLastDelimiter(transformed, opts.Delimiter)
 			}
 		}
 		return func(item *Item) string {
-			return item.acceptNth(opts.Ansi, opts.Delimiter, fn)
+			return item.acceptNth(opts.Ansi, opts.Delimiter, acceptNthFn)
 		}
 	}
 	return func(item *Item) string {

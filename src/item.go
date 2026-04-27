@@ -57,10 +57,3 @@ func (item *Item) acceptNth(stripAnsi bool, delimiter Delimiter, transformer fun
 	transformed := transformer(tokens, item.Index())
 	return StripLastDelimiter(transformed, delimiter)
 }
-
-func (item *Item) acceptNthVisible(stripAnsi bool, delimiter Delimiter, transformer func([]Token, int32) string, withNthRanges []Range) string {
-	tokens := Tokenize(item.AsString(stripAnsi), delimiter)
-	visibleTokens := Transform(tokens, withNthRanges)
-	transformed := transformer(visibleTokens, item.Index())
-	return StripLastDelimiter(transformed, delimiter)
-}
