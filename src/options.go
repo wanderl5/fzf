@@ -273,6 +273,16 @@ const (
 	byPathname
 )
 
+// AcceptNthMode specifies how --accept-nth interprets column indices
+type AcceptNthMode int
+
+const (
+	// AcceptNthVisible (default) interprets column indices based on --with-nth transformed columns
+	AcceptNthVisible AcceptNthMode = iota
+	// AcceptNthRaw interprets column indices based on original raw columns
+	AcceptNthRaw
+)
+
 type heightSpec struct {
 	size    float64
 	percent bool
@@ -592,7 +602,10 @@ type Options struct {
 	FreezeRight       int
 	WithNth           func(Delimiter) func([]Token, int32) string
 	WithNthExpr       string
+	WithNthRanges     []Range
 	AcceptNth         func(Delimiter) func([]Token, int32) string
+	AcceptNthMode     AcceptNthMode
+	AcceptNthExpr     string
 	Delimiter         Delimiter
 	Sort              int
 	Raw               bool
@@ -2796,10 +2809,23 @@ func parseOptions(index *int, opts *Options, allArgs []string) error {
 				return err
 			}
 			opts.WithNthExpr = str
+			if match, _ := regexp.MatchString("^[0-9,-.]+$", str); match {
+				opts.WithNthRanges, _ = splitNth(str)
+			}
 		case "--accept-nth":
 			str, err := nextString("nth expression required")
 			if err != nil {
 				return err
+			}
+			opts.AcceptNthExpr = str
+			if strings.HasPrefix(str, "visible:") {
+				opts.AcceptNthMode = AcceptNthVisible
+				str = strings.TrimPrefix(str, "visible:")
+			} else if strings.HasPrefix(str, "raw:") {
+				opts.AcceptNthMode = AcceptNthRaw
+				str = strings.TrimPrefix(str, "raw:")
+			} else {
+				opts.AcceptNthMode = AcceptNthVisible
 			}
 			if opts.AcceptNth, err = nthTransformer(str); err != nil {
 				return err
