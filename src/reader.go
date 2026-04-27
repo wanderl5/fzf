@@ -358,27 +358,21 @@ func (r *Reader) readFiles(roots []string, opts walkerOpts, ignores []string, de
 					// - file1.txt: depth 0
 					// - dir1/file2.txt: depth 1
 					// - dir1/dir2/file3.txt: depth 2
-					
+
 					// Calculate the depth of the current path
 					// Use filepath.Rel for reliable relative path calculation
 					var currentDepth int
-					
+
 					relPath, err := filepath.Rel(trimmedRoot, path)
 					if err != nil {
 						// Fallback: if rel fails, use path directly
 						relPath = path
 					}
-					
+
 					// Count the depth based on the number of path separators
-					if relPath == "." {
-						currentDepth = 0
-					} else if relPath == ".." {
-						// Parent directory, should not happen in normal traversal
-						return nil
-					} else {
-						currentDepth = strings.Count(relPath, sep) + 1
-					}
-					
+					// Depth is the number of directory separators in the relative path
+					currentDepth = strings.Count(relPath, sep)
+
 					// Check if depth exceeds limit
 					if currentDepth > depth {
 						if isDir {
