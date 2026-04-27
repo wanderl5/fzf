@@ -312,6 +312,8 @@ func (r *Reader) readFiles(roots []string, opts walkerOpts, ignores []string, de
 	// For each root, traverse it and its children up to the specified depth
 	noerr := true
 	for _, root := range roots {
+		// Trim root path as well for consistency
+		trimmedRoot := trimPath(root)
 		// Start with the root itself
 		if err := fastwalk.Walk(&fastwalk.Config{
 			Follow:  opts.follow,
@@ -356,30 +358,27 @@ func (r *Reader) readFiles(roots []string, opts walkerOpts, ignores []string, de
 					// - file1.txt: depth 0
 					// - dir1/file2.txt: depth 1
 					// - dir1/dir2/file3.txt: depth 2
-
+					
 					// Calculate the depth of the current path
-					// Depth is calculated based on the number of path separators
-					// relative to the root
+					// Use filepath.Rel for reliable relative path calculation
 					var currentDepth int
-
-					// Get the relative path from root
-					var relPath string
-					if root == "." {
+					
+					relPath, err := filepath.Rel(trimmedRoot, path)
+					if err != nil {
+						// Fallback: if rel fails, use path directly
 						relPath = path
-					} else {
-						relPath = strings.TrimPrefix(path, root)
-						if len(relPath) > 0 && relPath[0] == os.PathSeparator {
-							relPath = relPath[1:]
-						}
 					}
-
+					
 					// Count the depth based on the number of path separators
 					if relPath == "." {
 						currentDepth = 0
+					} else if relPath == ".." {
+						// Parent directory, should not happen in normal traversal
+						return nil
 					} else {
 						currentDepth = strings.Count(relPath, sep) + 1
 					}
-
+					
 					// Check if depth exceeds limit
 					if currentDepth > depth {
 						if isDir {
