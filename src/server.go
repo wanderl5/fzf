@@ -8,16 +8,32 @@ import (
 	"fmt"
 	"net"
 	"os"
-	"regexp"
 	"strconv"
 	"strings"
 	"time"
 )
 
-var getRegex *regexp.Regexp
+func isGetRequest(requestLine string) bool {
+	return strings.HasPrefix(requestLine, "GET / ") || strings.HasPrefix(requestLine, "GET /?")
+}
 
-func init() {
-	getRegex = regexp.MustCompile(`^GET /(?:\?([^ ]*))? HTTP`)
+func extractQueryFromRequestLine(requestLine string) string {
+	qIdx := strings.Index(requestLine, "?")
+	if qIdx == -1 {
+		return ""
+	}
+	
+	remaining := requestLine[qIdx+1:]
+	spaceIdx := strings.IndexAny(remaining, " \t\r\n")
+	if spaceIdx == -1 {
+		return remaining
+	}
+	
+	return remaining[:spaceIdx]
+}
+
+func isPostRequest(requestLine string) bool {
+	return strings.HasPrefix(requestLine, "POST / HTTP")
 }
 
 type getParams struct {
@@ -194,20 +210,25 @@ func (server *httpServer) handleHttpRequest(conn net.Conn) string {
 	})
 
 	section := 0
-	var getMatch []string
+	isGet := false
+	getQuery := ""
 Loop:
 	for scanner.Scan() {
 		text := scanner.Text()
 		switch section {
 		case 0: // Request line
-			getMatch = getRegex.FindStringSubmatch(text)
-			if len(getMatch) == 0 && !strings.HasPrefix(text, "POST / HTTP") {
+			isGet = isGetRequest(text)
+			isPost := isPostRequest(text)
+			if !isGet && !isPost {
 				return bad("invalid request method")
+			}
+			if isGet {
+				getQuery = extractQueryFromRequestLine(text)
 			}
 			section++
 		case 1: // Request headers
 			if text == crlf { // End of headers
-				if len(getMatch) > 0 {
+				if isGet {
 					break Loop
 				}
 				if contentLength == 0 {
@@ -238,8 +259,8 @@ Loop:
 		return unauthorized("invalid api key")
 	}
 
-	if len(getMatch) > 0 {
-		response := server.getHandler(parseGetParams(getMatch[1]))
+	if isGet {
+		response := server.getHandler(parseGetParams(getQuery))
 		if response.validationErr != nil {
 			errorResponse := fmt.Sprintf(`{"error":"%s"}`, response.validationErr.Error())
 			return answer(httpBadRequest+jsonContentType, errorResponse)
