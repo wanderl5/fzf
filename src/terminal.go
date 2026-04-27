@@ -8163,19 +8163,35 @@ func (t *Terminal) tryLock(timeout time.Duration) bool {
 	return false
 }
 
-func (t *Terminal) dumpStatus(params getParams) string {
+func (t *Terminal) dumpStatus(params getParams) getResponse {
 	if !t.tryLock(channelTimeout) {
-		return ""
+		return getResponse{}
 	}
 	defer t.mutex.Unlock()
 
+	matchCount := t.resultMerger.Length()
+
+	if params.offset < 0 {
+		return getResponse{validationErr: fmt.Errorf("offset must be non-negative")}
+	}
+	if matchCount > 0 && params.offset >= matchCount {
+		return getResponse{validationErr: fmt.Errorf("offset out of range")}
+	}
+
+	effectiveLimit := params.limit
+	truncated := false
+	if params.limit > maxLimit {
+		effectiveLimit = maxLimit
+		truncated = true
+	}
+
 	selectedItems := t.sortSelected()
-	selected := make([]StatusItem, max(0, min(params.limit, len(selectedItems)-params.offset)))
+	selected := make([]StatusItem, max(0, min(effectiveLimit, len(selectedItems)-params.offset)))
 	for i := range selected {
 		selected[i] = t.dumpItem(selectedItems[i+params.offset].item)
 	}
 
-	matches := make([]StatusItem, max(0, min(params.limit, t.resultMerger.Length()-params.offset)))
+	matches := make([]StatusItem, max(0, min(effectiveLimit, matchCount-params.offset)))
 	for i := range matches {
 		matches[i] = t.dumpItem(t.resultMerger.Get(i + params.offset).item)
 	}
@@ -8194,11 +8210,11 @@ func (t *Terminal) dumpStatus(params getParams) string {
 		Position:   t.cy,
 		Sort:       t.sort,
 		TotalCount: t.count,
-		MatchCount: t.resultMerger.Length(),
+		MatchCount: matchCount,
 		Current:    current,
 		Matches:    matches,
 		Selected:   selected,
 	}
-	bytes, _ := json.Marshal(&dump) // TODO: Errors?
-	return string(bytes)
+	bytes, _ := json.Marshal(&dump)
+	return getResponse{json: string(bytes), truncated: truncated}
 }

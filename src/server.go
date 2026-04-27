@@ -35,12 +35,20 @@ const (
 	channelTimeout   = 2 * time.Second
 	jsonContentType  = "Content-Type: application/json" + crlf
 	maxContentLength = 1024 * 1024
+	defaultLimit     = 100
+	maxLimit         = 1000
 )
+
+type getResponse struct {
+	json         string
+	validationErr error
+	truncated    bool
+}
 
 type httpServer struct {
 	apiKey        []byte
 	actionChannel chan []*action
-	getHandler    func(getParams) string
+	getHandler    func(getParams) getResponse
 }
 
 type listenAddress struct {
@@ -78,7 +86,7 @@ func parseListenAddress(address string) (listenAddress, error) {
 	return listenAddress{parts[0], port, ""}, nil
 }
 
-func startHttpServer(address listenAddress, actionChannel chan []*action, getHandler func(getParams) string) (net.Listener, int, error) {
+func startHttpServer(address listenAddress, actionChannel chan []*action, getHandler func(getParams) getResponse) (net.Listener, int, error) {
 	host := address.host
 	port := address.port
 	apiKey := os.Getenv("FZF_API_KEY")
@@ -158,6 +166,10 @@ func (server *httpServer) handleHttpRequest(conn net.Conn) string {
 		message += "\n"
 		return code + fmt.Sprintf("Content-Length: %d%s", len(message), crlf+crlf+message)
 	}
+	answerWithHeaders := func(code string, extraHeaders string, message string) string {
+		message += "\n"
+		return code + extraHeaders + fmt.Sprintf("Content-Length: %d%s", len(message), crlf+crlf+message)
+	}
 	unauthorized := func(message string) string {
 		return answer(httpUnauthorized, message)
 	}
@@ -228,8 +240,15 @@ Loop:
 
 	if len(getMatch) > 0 {
 		response := server.getHandler(parseGetParams(getMatch[1]))
-		if len(response) > 0 {
-			return good(response)
+		if response.validationErr != nil {
+			errorResponse := fmt.Sprintf(`{"error":"%s"}`, response.validationErr.Error())
+			return answer(httpBadRequest+jsonContentType, errorResponse)
+		}
+		if len(response.json) > 0 {
+			if response.truncated {
+				return answerWithHeaders(httpOk+jsonContentType, "X-Truncated: true"+crlf, response.json)
+			}
+			return good(response.json)
 		}
 		return answer(httpUnavailable+jsonContentType, `{"error":"timeout"}`)
 	}
@@ -256,7 +275,7 @@ Loop:
 }
 
 func parseGetParams(query string) getParams {
-	params := getParams{limit: 100, offset: 0}
+	params := getParams{limit: defaultLimit, offset: 0}
 	for _, pair := range strings.Split(query, "&") {
 		parts := strings.SplitN(pair, "=", 2)
 		if len(parts) == 2 {
@@ -264,7 +283,9 @@ func parseGetParams(query string) getParams {
 			case "limit", "offset":
 				if val, err := strconv.Atoi(parts[1]); err == nil {
 					if parts[0] == "limit" {
-						params.limit = val
+						if val > 0 {
+							params.limit = val
+						}
 					} else {
 						params.offset = val
 					}
