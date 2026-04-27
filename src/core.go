@@ -41,6 +41,11 @@ func (r revision) compatible(other revision) bool {
 func buildItemTransformer(opts *Options) func(*Item) string {
 	if opts.AcceptNth != nil {
 		fn := opts.AcceptNth(opts.Delimiter)
+		if opts.AcceptNthMode == AcceptNthVisible && opts.WithNthRanges != nil {
+			return func(item *Item) string {
+				return item.acceptNthVisible(opts.Ansi, opts.Delimiter, fn, opts.WithNthRanges)
+			}
+		}
 		return func(item *Item) string {
 			return item.acceptNth(opts.Ansi, opts.Delimiter, fn)
 		}
