@@ -1,6 +1,7 @@
 package fzf
 
 import (
+	"strings"
 	"testing"
 )
 
@@ -111,4 +112,179 @@ func TestDefaultLimitAndMaxLimitConstants(t *testing.T) {
 	if maxLimit != 1000 {
 		t.Errorf("expected maxLimit=1000, got %d", maxLimit)
 	}
+}
+
+func TestGetRegex(t *testing.T) {
+	tests := []struct {
+		name           string
+		requestLine    string
+		shouldMatch    bool
+		expectedQuery  string
+	}{
+		{
+			name:          "GET / without query",
+			requestLine:   "GET / HTTP/1.1",
+			shouldMatch:   true,
+			expectedQuery: "",
+		},
+		{
+			name:          "GET / with simple query",
+			requestLine:   "GET /?limit=10&offset=5 HTTP/1.1",
+			shouldMatch:   true,
+			expectedQuery: "limit=10&offset=5",
+		},
+		{
+			name:          "GET / with negative offset",
+			requestLine:   "GET /?offset=-1 HTTP/1.1",
+			shouldMatch:   true,
+			expectedQuery: "offset=-1",
+		},
+		{
+			name:          "GET / with negative offset and limit",
+			requestLine:   "GET /?limit=10&offset=-50 HTTP/1.1",
+			shouldMatch:   true,
+			expectedQuery: "limit=10&offset=-50",
+		},
+		{
+			name:          "GET / with large limit",
+			requestLine:   "GET /?limit=999999 HTTP/1.1",
+			shouldMatch:   true,
+			expectedQuery: "limit=999999",
+		},
+		{
+			name:          "GET / with special chars in query",
+			requestLine:   "GET /?limit=100&offset=-10&foo=bar-baz HTTP/1.1",
+			shouldMatch:   true,
+			expectedQuery: "limit=100&offset=-10&foo=bar-baz",
+		},
+		{
+			name:          "POST request should not match",
+			requestLine:   "POST / HTTP/1.1",
+			shouldMatch:   false,
+			expectedQuery: "",
+		},
+		{
+			name:          "GET with path should not match",
+			requestLine:   "GET /api/status HTTP/1.1",
+			shouldMatch:   false,
+			expectedQuery: "",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			matches := getRegex.FindStringSubmatch(tt.requestLine)
+			
+			if tt.shouldMatch {
+				if len(matches) == 0 {
+					t.Errorf("expected request line to match, but it didn't: %s", tt.requestLine)
+					return
+				}
+				
+				query := ""
+				if len(matches) > 1 {
+					query = matches[1]
+				}
+				
+				if query != tt.expectedQuery {
+					t.Errorf("expected query=%q, got %q", tt.expectedQuery, query)
+				}
+			} else {
+				if len(matches) > 0 {
+					t.Errorf("expected request line NOT to match, but it did: %s", tt.requestLine)
+				}
+			}
+		})
+	}
+}
+
+func TestGetRegexEnsuresNegativeOffsetReachesParseGetParams(t *testing.T) {
+	requestLine := "GET /?offset=-1 HTTP/1.1"
+	matches := getRegex.FindStringSubmatch(requestLine)
+	
+	if len(matches) == 0 {
+		t.Fatal("GET request with negative offset should be matched by getRegex")
+	}
+	
+	query := matches[1]
+	if query != "offset=-1" {
+		t.Errorf("expected query='offset=-1', got %q", query)
+	}
+	
+	params := parseGetParams(query)
+	if params.offset != -1 {
+		t.Errorf("expected offset=-1 after parsing, got %d", params.offset)
+	}
+}
+
+func TestParseGetParamsWithNegativeLimit(t *testing.T) {
+	tests := []struct {
+		name          string
+		query         string
+		expectedLimit int
+	}{
+		{
+			name:          "negative limit -1",
+			query:         "limit=-1",
+			expectedLimit: defaultLimit,
+		},
+		{
+			name:          "negative limit -100",
+			query:         "limit=-100",
+			expectedLimit: defaultLimit,
+		},
+		{
+			name:          "negative limit with offset",
+			query:         "limit=-50&offset=10",
+			expectedLimit: defaultLimit,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			params := parseGetParams(tt.query)
+			if params.limit != tt.expectedLimit {
+				t.Errorf("expected limit=%d, got %d", tt.expectedLimit, params.limit)
+			}
+		})
+	}
+}
+
+func TestGetResponseStructure(t *testing.T) {
+	resp := getResponse{
+		json:          `{"matchCount":100}`,
+		validationErr: nil,
+		truncated:     false,
+	}
+	
+	if resp.json != `{"matchCount":100}` {
+		t.Errorf("unexpected json content")
+	}
+	if resp.validationErr != nil {
+		t.Errorf("expected nil error")
+	}
+	if resp.truncated != false {
+		t.Errorf("expected truncated=false")
+	}
+	
+	testError := &testError{msg: "offset must be non-negative"}
+	respWithErr := getResponse{
+		validationErr: testError,
+		truncated:     false,
+	}
+	
+	if respWithErr.validationErr == nil {
+		t.Errorf("expected non-nil error")
+	}
+	if respWithErr.validationErr.Error() != "offset must be non-negative" {
+		t.Errorf("unexpected error message: %s", respWithErr.validationErr.Error())
+	}
+}
+
+type testError struct {
+	msg string
+}
+
+func (e *testError) Error() string {
+	return e.msg
 }

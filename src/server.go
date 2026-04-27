@@ -17,7 +17,7 @@ import (
 var getRegex *regexp.Regexp
 
 func init() {
-	getRegex = regexp.MustCompile(`^GET /(?:\?([a-z0-9=&]+))? HTTP`)
+	getRegex = regexp.MustCompile(`^GET /(?:\?([^ ]*))? HTTP`)
 }
 
 type getParams struct {
